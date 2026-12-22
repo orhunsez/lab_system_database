@@ -1,0 +1,11 @@
+{
+  "name": "CENG 315 G2 - Oracle",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  // Adds the "db" command, then downloads Oracle and starts it
+  "postCreateCommand": "bash .devcontainer/db.sh install",
+  // Starts the database again every time the codespace is opened
+  "postStartCommand": "bash .devcontainer/db.sh start"
+}
