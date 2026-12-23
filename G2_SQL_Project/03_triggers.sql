@@ -339,83 +339,83 @@ END;
 /
 
 
--- T9: Booking overlap (BR11 BR16)
--- No overlap with another PENDING booking
+-- T9a: Booking during maintenance (BR16)
 -- No booking during SCHEDULED maintenance
 -- No booking during IN_PROGRESS maintenance
--- Compound trigger avoids the mutating table error
-CREATE OR REPLACE TRIGGER trg_reservation_overlap
-FOR INSERT OR UPDATE ON reservation
-COMPOUND TRIGGER
+CREATE OR REPLACE TRIGGER trg_reservation_maintenance
+AFTER INSERT OR UPDATE ON reservation
+FOR EACH ROW
+DECLARE
+    v_conflicts NUMBER;
+    v_equipment equipment.equipment_id%TYPE;
+BEGIN
+    IF :NEW.status = 'PENDING'
+       AND (INSERTING
+            OR :OLD.status <> 'PENDING'
+            OR :NEW.planned_start <> :OLD.planned_start
+            OR :NEW.planned_end   <> :OLD.planned_end
+            OR :NEW.equipment_id  <> :OLD.equipment_id) THEN
 
-    -- Check maintenance for each changed row
-    AFTER EACH ROW IS
-        v_conflicts NUMBER;
-        v_equipment equipment.equipment_id%TYPE;
-    BEGIN
-        IF :NEW.status = 'PENDING'
-           AND (INSERTING
-                OR :OLD.status <> 'PENDING'
-                OR :NEW.planned_start <> :OLD.planned_start
-                OR :NEW.planned_end   <> :OLD.planned_end
-                OR :NEW.equipment_id  <> :OLD.equipment_id) THEN
+        -- Lock the equipment
+        BEGIN
+            SELECT equipment_id
+              INTO v_equipment
+              FROM equipment
+             WHERE equipment_id = :NEW.equipment_id
+               FOR UPDATE;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN
+                NULL;
+        END;
 
-            BEGIN
-                SELECT equipment_id
-                  INTO v_equipment
-                  FROM equipment
-                 WHERE equipment_id = :NEW.equipment_id
-                   FOR UPDATE;
-            EXCEPTION
-                WHEN NO_DATA_FOUND THEN
-                    NULL;
-            END;
-
-            SELECT COUNT(*)
-              INTO v_conflicts
-              FROM maintenance m
-             WHERE m.equipment_id = :NEW.equipment_id
-               AND (
-                     (m.status = 'SCHEDULED'
-                      AND m.planned_start < :NEW.planned_end
-                      AND m.planned_end   > :NEW.planned_start)
-                  OR (m.status = 'IN_PROGRESS'
-                      AND m.actual_start < :NEW.planned_end
-                      AND (m.actual_end IS NULL
-                           OR m.actual_end <= SYSDATE
-                           OR m.actual_end > :NEW.planned_start))
-                   );
-
-            IF v_conflicts > 0 THEN
-                RAISE_APPLICATION_ERROR(-20016,
-                    'The equipment is under maintenance during the requested period.');
-            END IF;
-        END IF;
-    END AFTER EACH ROW;
-
-    -- Check overlaps after the statement
-    AFTER STATEMENT IS
-        v_conflicts NUMBER;
-    BEGIN
         SELECT COUNT(*)
           INTO v_conflicts
-          FROM reservation a
-          JOIN reservation b ON b.equipment_id   = a.equipment_id
-                            AND b.reservation_id > a.reservation_id
-                            AND b.planned_start  < a.planned_end
-                            AND b.planned_end    > a.planned_start
-         WHERE a.status = 'PENDING'
-           AND b.status = 'PENDING';
+          FROM maintenance m
+         WHERE m.equipment_id = :NEW.equipment_id
+           AND (
+                 (m.status = 'SCHEDULED'
+                  AND m.planned_start < :NEW.planned_end
+                  AND m.planned_end   > :NEW.planned_start)
+              OR (m.status = 'IN_PROGRESS'
+                  AND m.actual_start < :NEW.planned_end
+                  AND (m.actual_end IS NULL
+                       OR m.actual_end <= SYSDATE
+                       OR m.actual_end > :NEW.planned_start))
+               );
 
         IF v_conflicts > 0 THEN
-            RAISE_APPLICATION_ERROR(-20015,
-                'The equipment is already reserved for an overlapping period.');
+            RAISE_APPLICATION_ERROR(-20016,
+                'The equipment is under maintenance during the requested period.');
         END IF;
-    END AFTER STATEMENT;
-
-END trg_reservation_overlap;
+    END IF;
+END;
 /
 
+
+-- T9b: Booking overlap (BR11)
+-- No overlap with another PENDING booking
+-- Runs after the statement to avoid the mutating table error
+CREATE OR REPLACE TRIGGER trg_reservation_overlap
+AFTER INSERT OR UPDATE ON reservation
+DECLARE
+    v_conflicts NUMBER;
+BEGIN
+    SELECT COUNT(*)
+      INTO v_conflicts
+      FROM reservation a
+      JOIN reservation b ON b.equipment_id   = a.equipment_id
+                        AND b.reservation_id > a.reservation_id
+                        AND b.planned_start  < a.planned_end
+                        AND b.planned_end    > a.planned_start
+     WHERE a.status = 'PENDING'
+       AND b.status = 'PENDING';
+
+    IF v_conflicts > 0 THEN
+        RAISE_APPLICATION_ERROR(-20015,
+            'The equipment is already reserved for an overlapping period.');
+    END IF;
+END;
+/
 
 -- T10: Booking history (BR21)
 -- Used booking details cannot be edited
@@ -477,45 +477,44 @@ END;
 /
 
 
--- T12: Project members (BR4)
+-- T12a: Lock the project that loses a member (BR4)
+CREATE OR REPLACE TRIGGER trg_project_member_lock
+BEFORE DELETE OR UPDATE OF project_id ON project_record
+FOR EACH ROW
+DECLARE
+    v_project project.project_id%TYPE;
+BEGIN
+    IF DELETING OR :NEW.project_id <> :OLD.project_id THEN
+        SELECT project_id
+          INTO v_project
+          FROM project
+         WHERE project_id = :OLD.project_id
+           FOR UPDATE;
+    END IF;
+END;
+/
+
+
+-- T12b: Project members (BR4)
 -- Last member cannot be deleted
 -- Last member cannot be moved
 CREATE OR REPLACE TRIGGER trg_project_last_member
-FOR DELETE OR UPDATE OF project_id ON project_record
-COMPOUND TRIGGER
+AFTER DELETE OR UPDATE OF project_id ON project_record
+DECLARE
+    v_empty NUMBER;
+BEGIN
+    SELECT COUNT(*)
+      INTO v_empty
+      FROM project p
+     WHERE NOT EXISTS (SELECT 1
+                         FROM project_record pr
+                        WHERE pr.project_id = p.project_id);
 
-    -- Lock the project that loses a member
-    BEFORE EACH ROW IS
-        v_project project.project_id%TYPE;
-    BEGIN
-        IF DELETING OR :NEW.project_id <> :OLD.project_id THEN
-            SELECT project_id
-              INTO v_project
-              FROM project
-             WHERE project_id = :OLD.project_id
-               FOR UPDATE;
-        END IF;
-    END BEFORE EACH ROW;
-
-    -- No project may be left without members
-    AFTER STATEMENT IS
-        v_empty NUMBER;
-    BEGIN
-        SELECT COUNT(*)
-          INTO v_empty
-          FROM project p
-         WHERE NOT EXISTS (SELECT 1
-                             FROM project_record pr
-                            WHERE pr.project_id = p.project_id);
-
-        IF v_empty > 0 THEN
-            RAISE_APPLICATION_ERROR(-20021, 'A project must keep at least one researcher.');
-        END IF;
-    END AFTER STATEMENT;
-
-END trg_project_last_member;
+    IF v_empty > 0 THEN
+        RAISE_APPLICATION_ERROR(-20021, 'A project must keep at least one researcher.');
+    END IF;
+END;
 /
-
 
 -- T13: Training version order (BR7)
 -- Newer version cannot have an older date

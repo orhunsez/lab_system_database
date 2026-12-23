@@ -4,7 +4,7 @@ SELECT object_type, object_name, status FROM user_objects WHERE status <> 'VALID
 -- 2) Compile errors (expected: no rows)
 SELECT name, type, line, text FROM user_errors;
 
--- 3) Triggers (expected: 14 rows, all ENABLED)
+-- 3) Triggers (expected: 16 rows, all ENABLED)
 SELECT trigger_name, status FROM user_triggers ORDER BY trigger_name;
 
 -- 4) Object privileges per role

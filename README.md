@@ -11,7 +11,7 @@ Connect as the schema owner and run `run_all.sql` from the `G2_SQL_Project` fold
 | `00_reset.sql` | Drops all roles, views and tables, so the scripts can run again. "Does not exist" errors on the first run are normal |
 | `01_tables.sql` | 13 tables with keys and CHECK constraints (Sections 3, 4, 7) |
 | `02_views.sql` | The four views of Section 7.1 |
-| `03_triggers.sql` | 14 triggers for the rules that constraints cannot express |
+| `03_triggers.sql` | 16 triggers for the rules that constraints cannot express |
 | `04_data.sql` | Sample data, relative to SYSDATE |
 | `05_roles.sql` | Five roles with their privileges (Section 2, BR22) |
 | `06_queries.sql` | Eight queries: usage, reservation counts, joins, maintenance and open sessions |
