@@ -1,4 +1,11 @@
-
+-- CENG 315 | Group 2 | Oracle SQL Developer (Run Script / F5) or SQLcl
+-- Use a fresh connection as the dedicated project owner in the project PDB.
+-- 0 (default) shows the plan only. 1 removes schema objects and data.
+-- 2 also removes the five PDB roles, including assignments to other users.
+-- Choose 2 only for roles dedicated to this installation and managed by you.
+-- With 1, retain the existing roles and skip their CREATE lines in 05_roles.
+-- Oracle DDL commits implicitly. A failed reset can be partial. Back up first.
+-- Fixed names only. No wildcard drops, DROP USER, PURGE or CASCADE CONSTRAINTS.
 SET SERVEROUTPUT ON SIZE UNLIMITED
 SET DEFINE ON
 SET VERIFY OFF

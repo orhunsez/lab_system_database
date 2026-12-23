@@ -1,4 +1,11 @@
-
+-- CENG 315 | Group 2 | Oracle PL/SQL | Section 6.2 regression tests
+-- Run as the project owner in a fresh test session after 01-05, using
+-- unchanged 02_seed_data.sql. SQL Developer: Run Script (F5) or SQLcl.
+-- The tests use temporary IDs 9801-9899. No DDL, COMMIT or role changes.
+-- A PASS requires the expected SQLCODE or the expected query result.
+-- Each test restores its changes. ORA-20799 means one or more failed.
+-- BR22 checks direct grants only. Real user and concurrent session tests
+-- require separate accounts and connections.
 SET SERVEROUTPUT ON SIZE UNLIMITED
 SET DEFINE OFF
 

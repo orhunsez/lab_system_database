@@ -1,3 +1,13 @@
+-- CENG 315 | Group 2 | Oracle PL/SQL
+-- Run as the project owner after 03_views.sql, before 05_roles.sql.
+-- SQL Developer: Run Script (F5). No seed data is changed by this file.
+-- BR22 grant contract for 05_roles.sql:
+--   Only lab staff receive EXECUTE on lab_attendance and INSERT/UPDATE
+--   on USAGE_LOG (never DELETE). Restrict project creation to the procedure.
+--   Researchers use owner procedures limited to their own bookings, never
+--   direct RESERVATION DML. No role receives direct PROJECT INSERT.
+--   Owner and DBA are trusted. The caller controls COMMIT and ROLLBACK.
+-- Time intervals are half-open [start, end). Tests use -20xxx error codes.
 SET DEFINE OFF
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 

@@ -1,3 +1,13 @@
+-- CENG 315 | Group 2 | Oracle SQL | Section 1 reports
+-- Run as the project owner or C315_PROJECT_DBA in the owner schema.
+-- SELECT only. Run individual statements or the entire file.
+-- Scope: all records at query time. A booking includes every status.
+-- A session starts when staff open a log. Only closed logs contribute
+-- minutes. NULL averages mean no completed sessions. Times are in minutes.
+-- Each reservation has at most one log (BR17), so joins below preserve counts.
+
+-- Q1. Which laboratories have the most bookings and actual sessions?
+-- COUNT(DISTINCT ...) avoids counting one unit again for each booking.
 SELECT l.lab_id, l.lab_name,
        COUNT(DISTINCT e.equipment_id) AS equipment_count,
        COUNT(v.reservation_id) AS bookings,

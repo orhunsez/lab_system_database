@@ -1,4 +1,14 @@
-
+-- CENG 315 | Group 2 | Oracle 19c | Sections 2, 2.1 and 6.1, BR22
+-- Run as the project schema owner in the project PDB after 04_triggers.sql.
+-- SQL Developer Run Script (F5) or SQLcl. Requires CREATE VIEW, CREATE
+-- PROCEDURE and CREATE ROLE. A DBA can run just the five CREATE ROLE
+-- statements first if the schema owner lacks CREATE ROLE. In that case
+-- skip those statements when running the rest as the owner.
+-- Fresh project roles only. A name collision stops installation to avoid
+-- granting privileges to an unrelated existing role. DDL auto-commits.
+-- No account creation or role assignment. Use separate university accounts
+-- without inherited access to the underlying tables. Qualify object names
+-- with the owner schema when connecting as another user.
 SET DEFINE OFF
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 
