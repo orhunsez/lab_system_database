@@ -108,12 +108,15 @@ END;
 --     Runs only for new bookings or when the time, project or equipment
 --     changes (BR20), so a status change (for example a cancellation) is
 --     never blocked.
+--     The equipment row is locked before its status is read (BR22), so a
+--     unit cannot go OUT_OF_SERVICE while it is being booked.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TRIGGER trg_reservation_period
 BEFORE INSERT OR UPDATE ON reservation
 FOR EACH ROW
 DECLARE
-    v_bad NUMBER;
+    v_bad         NUMBER;
+    v_operational BOOLEAN := FALSE;
 BEGIN
     IF INSERTING
        OR :NEW.planned_start <> :OLD.planned_start
@@ -140,13 +143,14 @@ BEGIN
         END IF;
 
         -- 3) The equipment unit must be operational
-        SELECT COUNT(*)
-          INTO v_bad
-          FROM equipment
-         WHERE equipment_id = :NEW.equipment_id
-           AND status = 'OPERATIONAL';
+        FOR e IN (SELECT status
+                    FROM equipment
+                   WHERE equipment_id = :NEW.equipment_id
+                     FOR UPDATE) LOOP
+            v_operational := (e.status = 'OPERATIONAL');
+        END LOOP;
 
-        IF v_bad = 0 THEN
+        IF NOT v_operational THEN
             RAISE_APPLICATION_ERROR(-20007, 'Equipment is not operational.');
         END IF;
     END IF;

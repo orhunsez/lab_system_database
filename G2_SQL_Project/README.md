@@ -38,4 +38,4 @@ Connect as the schema owner and run `run_all.sql` from this folder, or run the f
 | BR19 | – | derived in `usage_duration_view` |
 | BR20 | – | T3, T4, T5, T9 also run when the related columns change |
 | BR21 | FK without CASCADE | T10 (-20017) |
-| BR22 | – | T11 (-20019), equipment row lock in T8 and T9, grants in `05_roles.sql` |
+| BR22 | – | T11 (-20019), equipment row lock in T4, T8 and T9, grants in `05_roles.sql` |
