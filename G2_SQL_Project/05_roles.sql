@@ -59,6 +59,10 @@ GRANT ALTER ON maintenance      TO db_admin;
 
 GRANT DELETE ON researcher TO db_admin;
 
+-- The DBA adds departments and researchers (Section 1.1)
+GRANT INSERT, UPDATE ON department TO db_admin;
+GRANT INSERT, UPDATE ON researcher TO db_admin;
+
 -- 2) RESEARCHER ROLE
 CREATE ROLE researcher;
 
@@ -103,6 +107,12 @@ GRANT SELECT ON maintenance_status_view TO lab_staff;
 GRANT SELECT ON usage_duration_view     TO lab_staff;
 
 GRANT UPDATE (status) ON reservation    TO lab_staff;
+
+-- Lab staff manage projects and their members (Section 1.1). A new project
+-- and its first member are inserted in one transaction (BR4). Trigger T12
+-- keeps the last member of a project.
+GRANT INSERT, UPDATE ON project        TO lab_staff;
+GRANT INSERT, DELETE ON project_record TO lab_staff;
 
 GRANT DELETE ON equipment      TO lab_staff;
 GRANT DELETE ON lab            TO lab_staff;
