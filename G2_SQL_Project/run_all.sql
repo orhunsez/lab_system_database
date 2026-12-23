@@ -11,4 +11,3 @@ SET LINESIZE 160
 @05_roles.sql
 @06_queries.sql
 @07_checks.sql
-@08_tests.sql

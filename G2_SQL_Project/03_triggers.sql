@@ -1,17 +1,9 @@
--- =====================================================================
 -- CENG315 G2 - 03_triggers.sql
--- University Research Lab Equipment & Reservation System
---
--- Run order: after 01_tables.sql (and 02_views.sql).
--- Error codes: each trigger uses its own range of -20xxx codes.
--- Convention: checks that read other tables use COUNT(*) so they never
--- raise NO_DATA_FOUND.
--- =====================================================================
+-- Run after 01_tables.sql and 02_views.sql
 
 
--- ---------------------------------------------------------------------
--- T1: TRAINING_RECORD - completion date cannot be in the future (BR8)
--- ---------------------------------------------------------------------
+-- T1: Training date (BR8)
+-- Future completion date is rejected
 CREATE OR REPLACE TRIGGER trg_training_record_date
 BEFORE INSERT OR UPDATE ON training_record
 FOR EACH ROW
@@ -23,13 +15,11 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T2: USAGE_LOG - the reservation must not be cancelled, the actual start
---     cannot be in the future (BR17), and no session may begin while the
---     unit is under maintenance (BR16)
---     The maintenance check runs only when a log is opened or its start
---     changes, so staff can always close an open log.
--- ---------------------------------------------------------------------
+-- T2: Usage log checks (BR16 BR17)
+-- Cancelled booking cannot be logged
+-- Actual start cannot be in the future
+-- No new session during maintenance
+-- An open log can always be closed
 CREATE OR REPLACE TRIGGER trg_usage_log_check
 BEFORE INSERT OR UPDATE ON usage_log
 FOR EACH ROW
@@ -55,8 +45,6 @@ BEGIN
        OR :NEW.actual_start   <> :OLD.actual_start
        OR :NEW.reservation_id <> :OLD.reservation_id THEN
 
-        -- Work in progress has no real end yet, so it covers every later
-        -- moment; completed work covers actual_start up to actual_end.
         SELECT COUNT(*)
           INTO v_maintenance
           FROM reservation r
@@ -74,10 +62,8 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T3: RESERVATION - the researcher must be a member of the project (BR5)
---     Checked on insert, or when the researcher or project changes.
--- ---------------------------------------------------------------------
+-- T3: Project membership (BR5)
+-- Researcher must be a member of the project
 CREATE OR REPLACE TRIGGER trg_reservation_membership
 BEFORE INSERT OR UPDATE ON reservation
 FOR EACH ROW
@@ -102,18 +88,17 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T4: RESERVATION - no start in the past, inside the project dates,
---     equipment must be OPERATIONAL (BR10, BR13)
---     Runs only for new bookings or when the time, project or equipment
---     changes (BR20), so a status change (for example a cancellation) is
---     never blocked.
--- ---------------------------------------------------------------------
+-- T4: Booking time and equipment (BR10 BR13)
+-- Start cannot be in the past
+-- Booking must be inside the project dates
+-- Equipment must be OPERATIONAL
+-- Cancelling is not affected
 CREATE OR REPLACE TRIGGER trg_reservation_period
 BEFORE INSERT OR UPDATE ON reservation
 FOR EACH ROW
 DECLARE
-    v_bad NUMBER;
+    v_bad    NUMBER;
+    v_status equipment.status%TYPE;
 BEGIN
     IF INSERTING
        OR :NEW.planned_start <> :OLD.planned_start
@@ -121,13 +106,11 @@ BEGIN
        OR :NEW.project_id    <> :OLD.project_id
        OR :NEW.equipment_id  <> :OLD.equipment_id THEN
 
-        -- 1) A new or rescheduled start cannot be in the past
         IF (INSERTING OR :NEW.planned_start <> :OLD.planned_start)
            AND :NEW.planned_start < SYSDATE THEN
             RAISE_APPLICATION_ERROR(-20005, 'Reservation cannot start in the past.');
         END IF;
 
-        -- 2) The booking must fall inside the project dates
         SELECT COUNT(*)
           INTO v_bad
           FROM project
@@ -139,14 +122,19 @@ BEGIN
             RAISE_APPLICATION_ERROR(-20006, 'Reservation must fall within the project dates.');
         END IF;
 
-        -- 3) The equipment unit must be operational
-        SELECT COUNT(*)
-          INTO v_bad
-          FROM equipment
-         WHERE equipment_id = :NEW.equipment_id
-           AND status = 'OPERATIONAL';
+        -- Lock the equipment and read its status
+        BEGIN
+            SELECT status
+              INTO v_status
+              FROM equipment
+             WHERE equipment_id = :NEW.equipment_id
+               FOR UPDATE;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN
+                v_status := NULL;
+        END;
 
-        IF v_bad = 0 THEN
+        IF v_status IS NULL OR v_status <> 'OPERATIONAL' THEN
             RAISE_APPLICATION_ERROR(-20007, 'Equipment is not operational.');
         END IF;
     END IF;
@@ -154,12 +142,11 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T5: RESERVATION - every training required by the equipment type must
---     have a certificate that stays valid until planned_end (BR9)
---     Uses the latest version of each training; a NULL validity_months
---     means the certificate never expires.
--- ---------------------------------------------------------------------
+-- T5: Training certificates (BR9)
+-- Every required training is needed
+-- Only the latest version counts
+-- Certificate must be valid until the booking ends
+-- NULL validity never expires
 CREATE OR REPLACE TRIGGER trg_reservation_training
 BEFORE INSERT OR UPDATE ON reservation
 FOR EACH ROW
@@ -171,7 +158,6 @@ BEGIN
        OR :NEW.equipment_id  <> :OLD.equipment_id
        OR :NEW.planned_end   <> :OLD.planned_end THEN
 
-        -- Count required trainings that have no valid certificate
         SELECT COUNT(*)
           INTO v_missing
           FROM equipment e
@@ -199,19 +185,13 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T6: RESERVATION - initial status and allowed status changes (BR12)
---     * A new reservation must start as PENDING.
---     * A cancelled reservation is final.
---     * Only a PENDING reservation can be cancelled.
---     * A reservation with a usage log can be neither cancelled nor
---       marked NO_SHOW.
---     * NO_SHOW can be set only after planned_end.
---     * T11 stops researchers from setting anything except CANCELLED, so
---       only staff can set NO_SHOW. A GRANT cannot do this, because it
---       covers the whole status column and not a single value.
---     NO_SHOW -> PENDING is allowed, so staff can correct a mistake.
--- ---------------------------------------------------------------------
+-- T6: Booking status changes (BR12)
+-- New booking starts as PENDING
+-- PENDING can become CANCELLED or NO_SHOW
+-- NO_SHOW can go back to PENDING
+-- CANCELLED is final
+-- NO_SHOW only after the planned end
+-- A used booking cannot be CANCELLED or NO_SHOW
 CREATE OR REPLACE TRIGGER trg_reservation_status
 BEFORE INSERT OR UPDATE OF status ON reservation
 FOR EACH ROW
@@ -225,7 +205,6 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Writing the same status again changes nothing, so there is nothing to check
     IF :NEW.status = :OLD.status THEN
         RETURN;
     END IF;
@@ -257,11 +236,9 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T7: EQUIPMENT - when a unit becomes OUT_OF_SERVICE, cancel its future
---     PENDING reservations (BR16). Reservations that already have a usage
---     log are never cancelled. Cancelled bookings are not restored.
--- ---------------------------------------------------------------------
+-- T7: Equipment goes OUT_OF_SERVICE (BR16)
+-- Future PENDING bookings are cancelled
+-- Used bookings are kept
 CREATE OR REPLACE TRIGGER trg_equipment_out_of_service
 AFTER UPDATE OF status ON equipment
 FOR EACH ROW
@@ -279,44 +256,40 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T8: MAINTENANCE - no overlap with PENDING reservations, and planned
---     times stay fixed once work has started (BR15, BR16)
---     Delays are recorded in actual_start and actual_end instead.
---     The overlap check also runs when a cancelled or completed record
---     becomes blocking again, because it then takes back its interval.
---     The equipment row is locked first (BR22), as in T9, so maintenance
---     and a booking cannot take the same interval at the same time.
--- ---------------------------------------------------------------------
+-- T8: Maintenance checks (BR15 BR16)
+-- Planned times never change
+-- Delays go into actual times
+-- Cannot be scheduled over a PENDING booking
 CREATE OR REPLACE TRIGGER trg_maintenance_check
 BEFORE INSERT OR UPDATE ON maintenance
 FOR EACH ROW
 DECLARE
     v_conflicts NUMBER;
+    v_equipment equipment.equipment_id%TYPE;
 BEGIN
-    -- Planned times cannot move after work has started
     IF UPDATING
-       AND :OLD.status IN ('IN_PROGRESS', 'COMPLETED')
        AND (:NEW.planned_start <> :OLD.planned_start
             OR :NEW.planned_end <> :OLD.planned_end) THEN
         RAISE_APPLICATION_ERROR(-20013,
-            'Planned maintenance times cannot change once work has started.');
+            'Planned maintenance times cannot change; cancel the record and schedule a new one.');
     END IF;
 
-    -- A blocking maintenance period cannot cover a pending reservation
     IF :NEW.status IN ('SCHEDULED', 'IN_PROGRESS')
        AND (INSERTING
-            OR :NEW.planned_start <> :OLD.planned_start
-            OR :NEW.planned_end   <> :OLD.planned_end
             OR :NEW.equipment_id  <> :OLD.equipment_id
             OR :OLD.status NOT IN ('SCHEDULED', 'IN_PROGRESS')) THEN
 
-        FOR e IN (SELECT equipment_id
-                    FROM equipment
-                   WHERE equipment_id = :NEW.equipment_id
-                     FOR UPDATE) LOOP
-            NULL;
-        END LOOP;
+        -- Lock the equipment
+        BEGIN
+            SELECT equipment_id
+              INTO v_equipment
+              FROM equipment
+             WHERE equipment_id = :NEW.equipment_id
+               FOR UPDATE;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN
+                NULL;
+        END;
 
         SELECT COUNT(*)
           INTO v_conflicts
@@ -335,47 +308,19 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T9: RESERVATION - no overlap with other PENDING reservations or with
---     blocking maintenance for the same equipment unit (BR11, BR16)
---
---     Why a compound trigger: a row-level trigger on RESERVATION cannot
---     read RESERVATION itself (ORA-04091, mutating table). The compound
---     trigger collects the affected rows row by row and runs the checks
---     after the statement, where reading the table is allowed.
---
---     Blocking maintenance:
---       SCHEDULED    blocks its planned interval.
---       IN_PROGRESS  blocks until the expected end in actual_end; if that
---                    time is unknown (NULL) or has passed while the work
---                    continues, the unit stays blocked with no end.
---     The equipment row is locked first (BR22), so two sessions cannot
---     book the same unit at the same time.
--- ---------------------------------------------------------------------
+-- T9: Booking overlap (BR11 BR16)
+-- No overlap with another PENDING booking
+-- No booking during SCHEDULED maintenance
+-- No booking during IN_PROGRESS maintenance
+-- Compound trigger avoids the mutating table error
 CREATE OR REPLACE TRIGGER trg_reservation_overlap
 FOR INSERT OR UPDATE ON reservation
 COMPOUND TRIGGER
 
-    TYPE t_booking IS RECORD (
-        reservation_id reservation.reservation_id%TYPE,
-        equipment_id   reservation.equipment_id%TYPE,
-        planned_start  reservation.planned_start%TYPE,
-        planned_end    reservation.planned_end%TYPE
-    );
-    TYPE t_booking_list IS TABLE OF t_booking INDEX BY PLS_INTEGER;
-
-    g_bookings t_booking_list;
-    g_count    PLS_INTEGER := 0;
-
-    BEFORE STATEMENT IS
-    BEGIN
-        g_count := 0;
-        g_bookings.DELETE;
-    END BEFORE STATEMENT;
-
-    -- Remember every row that becomes (or stays) a PENDING booking with
-    -- new times, a new equipment unit, or a restored PENDING status
+    -- Check maintenance for each changed row
     AFTER EACH ROW IS
+        v_conflicts NUMBER;
+        v_equipment equipment.equipment_id%TYPE;
     BEGIN
         IF :NEW.status = 'PENDING'
            AND (INSERTING
@@ -383,76 +328,66 @@ COMPOUND TRIGGER
                 OR :NEW.planned_start <> :OLD.planned_start
                 OR :NEW.planned_end   <> :OLD.planned_end
                 OR :NEW.equipment_id  <> :OLD.equipment_id) THEN
-            g_count := g_count + 1;
-            g_bookings(g_count).reservation_id := :NEW.reservation_id;
-            g_bookings(g_count).equipment_id   := :NEW.equipment_id;
-            g_bookings(g_count).planned_start  := :NEW.planned_start;
-            g_bookings(g_count).planned_end    := :NEW.planned_end;
-        END IF;
-    END AFTER EACH ROW;
 
-    AFTER STATEMENT IS
-        v_conflicts NUMBER;
-    BEGIN
-        FOR i IN 1 .. g_count LOOP
+            BEGIN
+                SELECT equipment_id
+                  INTO v_equipment
+                  FROM equipment
+                 WHERE equipment_id = :NEW.equipment_id
+                   FOR UPDATE;
+            EXCEPTION
+                WHEN NO_DATA_FOUND THEN
+                    NULL;
+            END;
 
-            -- Lock the equipment row so concurrent bookings are serialized
-            FOR e IN (SELECT equipment_id
-                        FROM equipment
-                       WHERE equipment_id = g_bookings(i).equipment_id
-                         FOR UPDATE) LOOP
-                NULL;
-            END LOOP;
-
-            -- 1) Overlap with another PENDING reservation
-            SELECT COUNT(*)
-              INTO v_conflicts
-              FROM reservation r
-             WHERE r.equipment_id   = g_bookings(i).equipment_id
-               AND r.status         = 'PENDING'
-               AND r.reservation_id <> g_bookings(i).reservation_id
-               AND r.planned_start  < g_bookings(i).planned_end
-               AND r.planned_end    > g_bookings(i).planned_start;
-
-            IF v_conflicts > 0 THEN
-                RAISE_APPLICATION_ERROR(-20015,
-                    'The equipment is already reserved for an overlapping period.');
-            END IF;
-
-            -- 2) Overlap with blocking maintenance
             SELECT COUNT(*)
               INTO v_conflicts
               FROM maintenance m
-             WHERE m.equipment_id = g_bookings(i).equipment_id
+             WHERE m.equipment_id = :NEW.equipment_id
                AND (
                      (m.status = 'SCHEDULED'
-                      AND m.planned_start < g_bookings(i).planned_end
-                      AND m.planned_end   > g_bookings(i).planned_start)
+                      AND m.planned_start < :NEW.planned_end
+                      AND m.planned_end   > :NEW.planned_start)
                   OR (m.status = 'IN_PROGRESS'
-                      AND m.actual_start < g_bookings(i).planned_end
+                      AND m.actual_start < :NEW.planned_end
                       AND (m.actual_end IS NULL
                            OR m.actual_end <= SYSDATE
-                           OR m.actual_end > g_bookings(i).planned_start))
+                           OR m.actual_end > :NEW.planned_start))
                    );
 
             IF v_conflicts > 0 THEN
                 RAISE_APPLICATION_ERROR(-20016,
                     'The equipment is under maintenance during the requested period.');
             END IF;
-        END LOOP;
+        END IF;
+    END AFTER EACH ROW;
 
-        g_count := 0;
-        g_bookings.DELETE;
+    -- Check overlaps after the statement
+    AFTER STATEMENT IS
+        v_conflicts NUMBER;
+    BEGIN
+        SELECT COUNT(*)
+          INTO v_conflicts
+          FROM reservation a
+          JOIN reservation b ON b.equipment_id   = a.equipment_id
+                            AND b.reservation_id > a.reservation_id
+                            AND b.planned_start  < a.planned_end
+                            AND b.planned_end    > a.planned_start
+         WHERE a.status = 'PENDING'
+           AND b.status = 'PENDING';
+
+        IF v_conflicts > 0 THEN
+            RAISE_APPLICATION_ERROR(-20015,
+                'The equipment is already reserved for an overlapping period.');
+        END IF;
     END AFTER STATEMENT;
 
 END trg_reservation_overlap;
 /
 
 
--- ---------------------------------------------------------------------
--- T10: RESERVATION - booking details are frozen once a usage log exists
---      (BR21, historical integrity)
--- ---------------------------------------------------------------------
+-- T10: Booking history (BR21)
+-- Used booking details cannot be edited
 CREATE OR REPLACE TRIGGER trg_reservation_history
 BEFORE UPDATE ON reservation
 FOR EACH ROW
@@ -477,27 +412,17 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T11: RESERVATION - researchers manage only their own bookings
---      (BR12, BR22)
---      A researcher connects with a user name equal to their email
---      (assumption 19). If the login name matches a researcher:
---        * the booking must belong to that researcher, before and after
---          the change,
---        * the only status they can set is CANCELLED, so NO_SHOW stays a
---          staff decision.
---      Any other login (staff, DBA, schema owner) is not limited here.
---      Staff who are also researchers use a separate staff login.
---      SESSION_USER is the login name, even though the trigger itself runs
---      with the rights of the schema owner.
--- ---------------------------------------------------------------------
+-- T11: Booking owner (BR22)
+-- Login name is the researcher email
+-- Researcher manages only own bookings
+-- Researcher can only set CANCELLED
+-- Staff logins are not limited here
 CREATE OR REPLACE TRIGGER trg_reservation_owner
 BEFORE INSERT OR UPDATE ON reservation
 FOR EACH ROW
 DECLARE
     v_researcher_id researcher.researcher_id%TYPE;
 BEGIN
-    -- MAX returns NULL instead of NO_DATA_FOUND when nobody matches
     SELECT MAX(researcher_id)
       INTO v_researcher_id
       FROM researcher
@@ -521,73 +446,48 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T12: PROJECT_RECORD - a project keeps at least one member (BR4)
---      Rejects deleting the last member or moving it to another project.
---      It is a compound trigger for the same reason as T9: the check reads
---      PROJECT_RECORD itself, so it must wait until the statement is done.
---      The project row is locked, so two sessions cannot each remove one
---      of the last two members at the same time.
---      Creating a project with its first member is one transaction in the
---      application (BR4); 07_checks.sql lists projects without members.
--- ---------------------------------------------------------------------
+-- T12: Project members (BR4)
+-- Last member cannot be deleted
+-- Last member cannot be moved
 CREATE OR REPLACE TRIGGER trg_project_last_member
 FOR DELETE OR UPDATE OF project_id ON project_record
 COMPOUND TRIGGER
 
-    TYPE t_project_list IS TABLE OF project_record.project_id%TYPE INDEX BY PLS_INTEGER;
-
-    g_projects t_project_list;
-    g_count    PLS_INTEGER := 0;
-
-    BEFORE STATEMENT IS
-    BEGIN
-        g_count := 0;
-        g_projects.DELETE;
-    END BEFORE STATEMENT;
-
-    -- Remember every project that loses a member
-    AFTER EACH ROW IS
+    -- Lock the project that loses a member
+    BEFORE EACH ROW IS
+        v_project project.project_id%TYPE;
     BEGIN
         IF DELETING OR :NEW.project_id <> :OLD.project_id THEN
-            g_count := g_count + 1;
-            g_projects(g_count) := :OLD.project_id;
+            SELECT project_id
+              INTO v_project
+              FROM project
+             WHERE project_id = :OLD.project_id
+               FOR UPDATE;
         END IF;
-    END AFTER EACH ROW;
+    END BEFORE EACH ROW;
 
+    -- No project may be left without members
     AFTER STATEMENT IS
-        v_members NUMBER;
+        v_empty NUMBER;
     BEGIN
-        FOR i IN 1 .. g_count LOOP
-            FOR p IN (SELECT project_id
-                        FROM project
-                       WHERE project_id = g_projects(i)
-                         FOR UPDATE) LOOP
-                NULL;
-            END LOOP;
+        SELECT COUNT(*)
+          INTO v_empty
+          FROM project p
+         WHERE NOT EXISTS (SELECT 1
+                             FROM project_record pr
+                            WHERE pr.project_id = p.project_id);
 
-            SELECT COUNT(*)
-              INTO v_members
-              FROM project_record
-             WHERE project_id = g_projects(i);
-
-            IF v_members = 0 THEN
-                RAISE_APPLICATION_ERROR(-20021, 'A project must keep at least one researcher.');
-            END IF;
-        END LOOP;
+        IF v_empty > 0 THEN
+            RAISE_APPLICATION_ERROR(-20021, 'A project must keep at least one researcher.');
+        END IF;
     END AFTER STATEMENT;
 
 END trg_project_last_member;
 /
 
 
--- ---------------------------------------------------------------------
--- T13: TRAINING_RECORD - a higher version cannot have an earlier
---      completion date (BR7)
---      A statement-level trigger (no FOR EACH ROW) may read its own table.
---      It pairs each completion (a) with the lower versions (b) of the same
---      researcher and course. Equal dates are allowed.
--- ---------------------------------------------------------------------
+-- T13: Training version order (BR7)
+-- Newer version cannot have an older date
 CREATE OR REPLACE TRIGGER trg_training_record_order
 AFTER INSERT OR UPDATE ON training_record
 DECLARE
@@ -608,17 +508,10 @@ END;
 /
 
 
--- ---------------------------------------------------------------------
--- T14: MAINTENANCE - cancel bookings that maintenance covers completely
---      (BR16; maintenance delays in Sections 1 and 2)
---      Runs when the expected or real end is recorded. A PENDING booking is
---      cancelled only if its whole interval lies between actual_start and
---      actual_end, and it has no usage log.
---      A partly covered booking stays PENDING: the researcher uses the
---      remaining time or cancels it.
---      While actual_end is NULL the end is unknown, so nothing is cancelled
---      yet; T2 and T9 still keep the unit blocked.
--- ---------------------------------------------------------------------
+-- T14: Maintenance delay (BR16)
+-- Fully covered PENDING booking is cancelled
+-- Partly covered booking stays PENDING
+-- Unknown end cancels nothing
 CREATE OR REPLACE TRIGGER trg_maintenance_delay
 AFTER INSERT OR UPDATE OF actual_start, actual_end, status ON maintenance
 FOR EACH ROW

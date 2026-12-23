@@ -1,34 +1,28 @@
-BEGIN
-    FOR r IN (SELECT column_value AS n FROM TABLE(sys.odcivarchar2list(
-              'DB_ADMIN','RESEARCHER','LAB_STAFF','TRAINING_STAFF','MAINTENANCE_STAFF',
-              'DB_ADMIN_ROLE','RESEARCHER_ROLE','LAB_STAFF_ROLE',
-              'TRAINING_STAFF_ROLE','MAINTENANCE_STAFF_ROLE'))) LOOP
-        BEGIN EXECUTE IMMEDIATE 'DROP ROLE ' || r.n;
-        EXCEPTION WHEN OTHERS THEN IF SQLCODE NOT IN (-1919, -1924) THEN RAISE; END IF; END;
-    END LOOP;
+-- CENG315 G2 - 00_reset.sql
+-- Drops everything
+-- "does not exist" errors are normal on the first run
 
-    FOR p IN (SELECT column_value AS n FROM TABLE(sys.odcivarchar2list(
-              'MAKE_RESERVATION','CANCEL_RESERVATION','MARK_NO_SHOW'))) LOOP
-        BEGIN EXECUTE IMMEDIATE 'DROP PROCEDURE ' || p.n;
-        EXCEPTION WHEN OTHERS THEN IF SQLCODE <> -4043 THEN RAISE; END IF; END;
-    END LOOP;
+DROP ROLE db_admin;
+DROP ROLE researcher;
+DROP ROLE lab_staff;
+DROP ROLE training_staff;
+DROP ROLE maintenance_staff;
 
-    BEGIN EXECUTE IMMEDIATE 'DROP SEQUENCE seq_reservation';
-    EXCEPTION WHEN OTHERS THEN IF SQLCODE <> -2289 THEN RAISE; END IF; END;
+DROP VIEW reservation_view;
+DROP VIEW certificate_expiry_view;
+DROP VIEW maintenance_status_view;
+DROP VIEW usage_duration_view;
 
-    FOR v IN (SELECT column_value AS n FROM TABLE(sys.odcivarchar2list(
-              'RESERVATION_VIEW','CERTIFICATE_EXPIRY_VIEW',
-              'MAINTENANCE_STATUS_VIEW','USAGE_DURATION_VIEW'))) LOOP
-        BEGIN EXECUTE IMMEDIATE 'DROP VIEW ' || v.n;
-        EXCEPTION WHEN OTHERS THEN IF SQLCODE <> -942 THEN RAISE; END IF; END;
-    END LOOP;
-
-    FOR t IN (SELECT column_value AS n FROM TABLE(sys.odcivarchar2list(
-              'PROJECT_RECORD','TRAINING_RECORD','TYPE_REQUIREMENT','MAINTENANCE',
-              'USAGE_LOG','RESERVATION','TRAINING','PROJECT','RESEARCHER',
-              'EQUIPMENT','EQUIPMENT_TYPE','LAB','DEPARTMENT'))) LOOP
-        BEGIN EXECUTE IMMEDIATE 'DROP TABLE ' || t.n || ' CASCADE CONSTRAINTS PURGE';
-        EXCEPTION WHEN OTHERS THEN IF SQLCODE <> -942 THEN RAISE; END IF; END;
-    END LOOP;
-END;
-/
+DROP TABLE project_record PURGE;
+DROP TABLE training_record PURGE;
+DROP TABLE type_requirement PURGE;
+DROP TABLE maintenance PURGE;
+DROP TABLE usage_log PURGE;
+DROP TABLE reservation PURGE;
+DROP TABLE training PURGE;
+DROP TABLE project PURGE;
+DROP TABLE researcher PURGE;
+DROP TABLE equipment PURGE;
+DROP TABLE equipment_type PURGE;
+DROP TABLE lab PURGE;
+DROP TABLE department PURGE;

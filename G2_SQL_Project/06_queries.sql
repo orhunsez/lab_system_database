@@ -1,117 +1,59 @@
-ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI';
+-- CENG315 G2 - 06_queries.sql
 
--- Q1. Laboratory usage frequency
-SELECT l.lab_id,
-       l.lab_name,
-       COUNT(u.log_id)                AS usage_sessions,
-       NVL(SUM(u.usage_minutes), 0)   AS total_minutes
+-- Q1 Usage time of each lab
+SELECT l.lab_name, SUM(u.usage_minutes) AS total_minutes
   FROM lab l
-  LEFT JOIN equipment           e ON e.lab_id       = l.lab_id
-  LEFT JOIN usage_duration_view u ON u.equipment_id = e.equipment_id
- GROUP BY l.lab_id, l.lab_name
- ORDER BY usage_sessions DESC, l.lab_name;
+  JOIN equipment e ON e.lab_id = l.lab_id
+  JOIN usage_duration_view u ON u.equipment_id = e.equipment_id
+ GROUP BY l.lab_name
+ ORDER BY total_minutes DESC;
 
--- Q2. Researcher usage frequency
-SELECT r.researcher_id,
-       r.first_name || ' ' || r.last_name AS researcher_name,
-       COUNT(u.log_id)                    AS usage_sessions,
-       NVL(SUM(u.usage_minutes), 0)       AS total_minutes
+-- Q2 Usage time of each researcher
+SELECT r.researcher_id, r.first_name, r.last_name, SUM(u.usage_minutes) AS total_minutes
   FROM researcher r
-  LEFT JOIN usage_duration_view u ON u.researcher_id = r.researcher_id
+  JOIN usage_duration_view u ON u.researcher_id = r.researcher_id
+ WHERE u.actual_end IS NOT NULL
  GROUP BY r.researcher_id, r.first_name, r.last_name
- ORDER BY usage_sessions DESC, researcher_name;
+ ORDER BY total_minutes DESC;
 
--- Q3. Laboratory reservation count
-SELECT l.lab_id,
-       l.lab_name,
-       COUNT(v.reservation_id) AS total_reservations
-  FROM lab l
-  LEFT JOIN reservation_view v ON v.lab_id = l.lab_id
- GROUP BY l.lab_id, l.lab_name
- ORDER BY total_reservations DESC, l.lab_name;
-
--- Q4. Researcher reservation count
-SELECT r.researcher_id,
-       r.first_name || ' ' || r.last_name AS researcher_name,
-       COUNT(v.reservation_id)            AS total_reservations
+-- Q3 Reservation count of each researcher
+SELECT r.researcher_id, r.first_name, r.last_name, COUNT(*) AS reservation_count
   FROM researcher r
-  LEFT JOIN reservation_view v ON v.researcher_id = r.researcher_id
+  JOIN reservation s ON s.researcher_id = r.researcher_id
  GROUP BY r.researcher_id, r.first_name, r.last_name
- ORDER BY total_reservations DESC, researcher_name;
+ ORDER BY reservation_count DESC;
 
--- Q5. Equipment usage frequency
--- LEFT JOIN keeps units that were never used, with 0 sessions.
-SELECT e.equipment_id,
-       e.serial_no,
-       t.type_name,
-       l.lab_name,
-       COUNT(u.log_id)              AS usage_sessions,
-       NVL(SUM(u.usage_minutes), 0) AS total_minutes
+-- Q4 How often each equipment is used
+SELECT e.equipment_id, e.serial_no, COUNT(*) AS usage_count
   FROM equipment e
-  JOIN equipment_type           t ON t.type_id      = e.type_id
-  JOIN lab                      l ON l.lab_id       = e.lab_id
-  LEFT JOIN usage_duration_view u ON u.equipment_id = e.equipment_id
- GROUP BY e.equipment_id, e.serial_no, t.type_name, l.lab_name
- ORDER BY usage_sessions DESC, e.equipment_id;
+  JOIN usage_duration_view u ON u.equipment_id = e.equipment_id
+ GROUP BY e.equipment_id, e.serial_no
+ ORDER BY usage_count DESC;
 
--- Q6. No-show rate per researcher
--- Only bookings with a final outcome count (COMPLETED or NO_SHOW).
--- NULLIF avoids a division by zero, so the rate is NULL without such bookings.
-SELECT r.researcher_id,
-       r.first_name || ' ' || r.last_name                   AS researcher_name,
-       COUNT(CASE WHEN v.status = 'COMPLETED' THEN 1 END)   AS completed,
-       COUNT(CASE WHEN v.status = 'NO_SHOW'   THEN 1 END)   AS no_shows,
-       ROUND(100 * COUNT(CASE WHEN v.status = 'NO_SHOW' THEN 1 END)
-             / NULLIF(COUNT(CASE WHEN v.status IN ('COMPLETED', 'NO_SHOW') THEN 1 END), 0), 1)
-                                                            AS no_show_percent
-  FROM researcher r
-  LEFT JOIN reservation_view v ON v.researcher_id = r.researcher_id
- GROUP BY r.researcher_id, r.first_name, r.last_name
- ORDER BY no_show_percent DESC NULLS LAST, researcher_name;
+-- Q5 Reservations with researcher equipment and lab
+SELECT r.first_name, r.last_name, e.serial_no, l.lab_name, s.planned_start
+  FROM reservation s
+  JOIN researcher r ON r.researcher_id = s.researcher_id
+  JOIN equipment e ON e.equipment_id = s.equipment_id
+  JOIN lab l ON l.lab_id = e.lab_id
+ ORDER BY s.planned_start;
 
--- Q7. Equipment that is free in an interval (here: tomorrow 10:00-12:00)
--- Uses the same conditions as trigger T9: PENDING bookings and blocking
--- maintenance. Change the two dates in "wanted" to test another interval.
-WITH wanted AS (
-    SELECT TRUNC(SYSDATE) + 1 + 10/24 AS from_time,
-           TRUNC(SYSDATE) + 1 + 12/24 AS to_time
-      FROM dual
-)
-SELECT e.equipment_id, e.serial_no, t.type_name, l.lab_name
-  FROM equipment e
+-- Q6 Reservation count by lab and equipment type
+SELECT l.lab_name, t.type_name, COUNT(*) AS reservation_count
+  FROM reservation s
+  JOIN equipment e ON e.equipment_id = s.equipment_id
   JOIN equipment_type t ON t.type_id = e.type_id
-  JOIN lab            l ON l.lab_id  = e.lab_id
- CROSS JOIN wanted w
- WHERE e.status = 'OPERATIONAL'
-   AND NOT EXISTS (SELECT 1
-                     FROM reservation r
-                    WHERE r.equipment_id  = e.equipment_id
-                      AND r.status        = 'PENDING'
-                      AND r.planned_start < w.to_time
-                      AND r.planned_end   > w.from_time)
-   AND NOT EXISTS (SELECT 1
-                     FROM maintenance m
-                    WHERE m.equipment_id = e.equipment_id
-                      AND (   (m.status = 'SCHEDULED'
-                               AND m.planned_start < w.to_time
-                               AND m.planned_end   > w.from_time)
-                           OR (m.status = 'IN_PROGRESS'
-                               AND m.actual_start < w.to_time
-                               AND (m.actual_end IS NULL
-                                    OR m.actual_end <= SYSDATE
-                                    OR m.actual_end > w.from_time))))
- ORDER BY e.equipment_id;
+  JOIN lab l ON l.lab_id = e.lab_id
+ GROUP BY l.lab_name, t.type_name
+ ORDER BY reservation_count DESC;
 
--- Q8. Latest certificates that expire within the next 60 days
-SELECT researcher_id, researcher_name, training_name, version, expire_date
-  FROM certificate_expiry_view
- WHERE is_latest = 'Y'
-   AND expire_date BETWEEN TRUNC(SYSDATE) AND TRUNC(SYSDATE) + 60
- ORDER BY expire_date;
+-- Q7 Maintenance that blocks equipment now
+SELECT maintenance_id, serial_no, recorded_status, blocks_unit, is_overdue
+  FROM maintenance_status_view
+ WHERE blocks_unit = 'Y';
 
--- Q9. Bookings that wait for a usage log or NO_SHOW (work list of lab staff, BR12)
-SELECT v.reservation_id, v.researcher_name, v.serial_no, l.lab_name, v.planned_start, v.planned_end
-  FROM reservation_view v
-  JOIN lab l ON l.lab_id = v.lab_id
- WHERE v.status = 'AWAITING_LOG'
- ORDER BY v.planned_end;
+-- Q8 Open sessions and bookings waiting for a log
+SELECT reservation_id, researcher_name, serial_no, status
+  FROM reservation_view
+ WHERE status IN ('IN_USE', 'AWAITING_LOG')
+ ORDER BY reservation_id;

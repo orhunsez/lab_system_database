@@ -8,7 +8,7 @@ SELECT name, type, line, text FROM user_errors;
 SELECT trigger_name, status FROM user_triggers ORDER BY trigger_name;
 
 -- 4) Object privileges per role
---    expected: db_admin 31, lab_staff 28, maintenance_staff 8, researcher 10, training_staff 13
+--    expected: db_admin 35, lab_staff 32, maintenance_staff 8, researcher 11, training_staff 13
 SELECT grantee, COUNT(*) AS n_privileges
   FROM user_tab_privs_made
  GROUP BY grantee

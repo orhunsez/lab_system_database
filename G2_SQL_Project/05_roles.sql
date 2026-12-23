@@ -1,27 +1,14 @@
--- =====================================================================
 -- CENG315 G2 - 05_roles.sql
--- Run as the schema owner, after 01_tables, 02_views, 03_triggers, 04_data.
--- Safe to run again: step 0 removes the old roles first.
--- =====================================================================
+-- Run as the schema owner after 04_data.sql
+-- Safe to run again
 
--- 0) Clean up (ignores objects that do not exist)
-BEGIN
-    FOR r IN (SELECT column_value AS role_name
-                FROM TABLE(sys.odcivarchar2list(
-                     'DB_ADMIN', 'RESEARCHER', 'LAB_STAFF', 'TRAINING_STAFF', 'MAINTENANCE_STAFF',
-                     'DB_ADMIN_ROLE', 'RESEARCHER_ROLE', 'LAB_STAFF_ROLE',
-                     'TRAINING_STAFF_ROLE', 'MAINTENANCE_STAFF_ROLE'))) LOOP
-        BEGIN
-            EXECUTE IMMEDIATE 'DROP ROLE ' || r.role_name;
-        EXCEPTION
-            WHEN OTHERS THEN
-                IF SQLCODE NOT IN (-1919, -1924) THEN RAISE; END IF;
-        END;
-    END LOOP;
-END;
-/
 
--- 1) DATABASE ADMIN ROLE
+-- 1) Database admin
+-- Reads all tables and views
+-- Alters all tables
+-- Adds and updates departments and researchers
+-- Deletes researchers
+-- Gives and takes back the other four roles
 CREATE ROLE db_admin;
 
 GRANT SELECT ON department       TO db_admin;
@@ -59,7 +46,16 @@ GRANT ALTER ON maintenance      TO db_admin;
 
 GRANT DELETE ON researcher TO db_admin;
 
--- 2) RESEARCHER ROLE
+GRANT INSERT, UPDATE ON department TO db_admin;
+GRANT INSERT, UPDATE ON researcher TO db_admin;
+
+
+-- 2) Researcher
+-- Sees labs equipment and trainings
+-- Sees equipment availability
+-- Sees reservations certificates and usage times
+-- Makes reservations
+-- Cancels own reservations
 CREATE ROLE researcher;
 
 GRANT SELECT ON lab                     TO researcher;
@@ -71,16 +67,22 @@ GRANT SELECT ON type_requirement        TO researcher;
 GRANT SELECT ON reservation_view        TO researcher;
 GRANT SELECT ON certificate_expiry_view TO researcher;
 GRANT SELECT ON usage_duration_view     TO researcher;
+GRANT SELECT ON maintenance_status_view TO researcher;
 
--- UPDATE ... WHERE reservation_id = n also needs SELECT on the table, because
--- Oracle checks it by default (SQL92_SECURITY = TRUE). Without this grant a
--- researcher could not cancel a booking. Trigger T11 limits researchers to
--- their own bookings and to the status CANCELLED.
+-- SELECT is needed to run UPDATE with WHERE
+-- T11 limits researchers to their own bookings
 GRANT SELECT ON reservation             TO researcher;
 GRANT INSERT ON reservation             TO researcher;
 GRANT UPDATE (status) ON reservation    TO researcher;
 
--- 3) LAB STAFF ROLE
+
+-- 3) Lab staff
+-- Adds and updates labs equipment types and equipment
+-- Opens and closes usage logs
+-- Changes reservation status
+-- Adds and updates projects
+-- Adds and removes project members
+-- Deletes labs equipment types equipment and researchers
 CREATE ROLE lab_staff;
 
 GRANT SELECT, INSERT, UPDATE ON lab            TO lab_staff;
@@ -104,12 +106,19 @@ GRANT SELECT ON usage_duration_view     TO lab_staff;
 
 GRANT UPDATE (status) ON reservation    TO lab_staff;
 
+GRANT INSERT, UPDATE ON project        TO lab_staff;
+GRANT INSERT, DELETE ON project_record TO lab_staff;
+
 GRANT DELETE ON equipment      TO lab_staff;
 GRANT DELETE ON lab            TO lab_staff;
 GRANT DELETE ON equipment_type TO lab_staff;
 GRANT DELETE ON researcher     TO lab_staff;
 
--- 4) TRAINING STAFF ROLE
+
+-- 4) Training staff
+-- Adds and updates trainings and training records
+-- Manages training requirements
+-- Sees researchers equipment types and certificates
 CREATE ROLE training_staff;
 
 GRANT SELECT, INSERT, UPDATE         ON training         TO training_staff;
@@ -121,7 +130,11 @@ GRANT SELECT ON equipment_type TO training_staff;
 
 GRANT SELECT ON certificate_expiry_view TO training_staff;
 
--- 5) MAINTENANCE STAFF ROLE
+
+-- 5) Maintenance staff
+-- Adds and updates maintenance records
+-- Sees labs and equipment
+-- Sees reservations and maintenance status
 CREATE ROLE maintenance_staff;
 
 GRANT SELECT, INSERT, UPDATE ON maintenance TO maintenance_staff;
@@ -133,8 +146,8 @@ GRANT SELECT ON equipment      TO maintenance_staff;
 GRANT SELECT ON reservation_view        TO maintenance_staff;
 GRANT SELECT ON maintenance_status_view TO maintenance_staff;
 
--- 6) ROLE ASSIGNMENT BY THE DBA (Section 2, BR22)
--- WITH ADMIN OPTION lets db_admin grant these roles to users and revoke them.
--- Side effect: db_admin also holds the privileges of the four roles. The
--- alternative, GRANT ANY ROLE, is much broader: it covers every role in the database.
+
+-- 6) Role assignment (BR22)
+-- db_admin can grant and revoke the four roles
+-- db_admin also gets their privileges
 GRANT researcher, lab_staff, training_staff, maintenance_staff TO db_admin WITH ADMIN OPTION;
