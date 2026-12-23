@@ -71,3 +71,29 @@ ROLLBACK;
 UPDATE equipment SET status = 'OUT_OF_SERVICE' WHERE equipment_id = 301;
 SELECT status FROM reservation WHERE reservation_id = 719;
 ROLLBACK;
+
+-- Retired equipment cancels booking 719
+-- Expected CANCELLED
+UPDATE equipment SET status = 'RETIRED' WHERE equipment_id = 301;
+SELECT status FROM reservation WHERE reservation_id = 719;
+ROLLBACK;
+
+-- 20024 session before the reserved time
+INSERT INTO usage_log (log_id, reservation_id, actual_start) VALUES (899, 719, SYSDATE-1/24);
+
+-- 20025 actual end in the future
+UPDATE usage_log SET actual_end = SYSDATE+1 WHERE log_id = 811;
+
+-- 20026 cancel after the planned end
+UPDATE reservation SET status = 'CANCELLED' WHERE reservation_id = 714;
+
+-- 20027 maintenance started in the future
+UPDATE maintenance SET actual_start = SYSDATE+1 WHERE maintenance_id = 901;
+
+-- 20028 completed maintenance ends in the future
+UPDATE maintenance SET status = 'COMPLETED', actual_end = SYSDATE+1 WHERE maintenance_id = 905;
+
+-- Booking on the project finish date is accepted
+UPDATE project SET finish_date = TRUNC(SYSDATE)+8 WHERE project_id = 502;
+INSERT INTO reservation VALUES (799, 406, 502, 307, TRUNC(SYSDATE)+8+9/24, TRUNC(SYSDATE)+8+11/24, 'PENDING', SYSDATE);
+ROLLBACK;

@@ -30,11 +30,11 @@ Connect as the schema owner and run `run_all.sql` from the `G2_SQL_Project` fold
 | BR9 | – | T5 (-20008) |
 | BR10 | CHECK | T4 (-20005, -20006) |
 | BR11 | – | T9 (-20015) |
-| BR12 | CHECK, DEFAULT | T6 (-20009 to -20012, -20018), T11 (-20020), `reservation_view` |
+| BR12 | CHECK, DEFAULT | T6 (-20009 to -20012, -20018, -20026), T11 (-20020), `reservation_view` |
 | BR13 | CHECK | T4 (-20007) |
-| BR15 | CHECK | T8 (-20013) |
+| BR15 | CHECK | T8 (-20013, -20027, -20028) |
 | BR16 | – | T2 (-20023), T7, T8 (-20014), T9 (-20016), T14 |
-| BR17 | FK, UNIQUE, NOT NULL | T2 (-20002, -20003), grants in `05_roles.sql` |
+| BR17 | FK, UNIQUE, NOT NULL | T2 (-20002, -20003, -20024, -20025), grants in `05_roles.sql` |
 | BR19 | – | derived in `usage_duration_view` |
 | BR20 | – | T3, T4, T5, T9 also run when the related columns change |
 | BR21 | FK without CASCADE | T10 (-20017) |

@@ -17,7 +17,8 @@ END;
 
 -- T2: Usage log checks (BR16 BR17)
 -- Cancelled booking cannot be logged
--- Actual start cannot be in the future
+-- Actual start and end cannot be in the future
+-- Cannot start before the reserved time
 -- No new session during maintenance
 -- An open log can always be closed
 CREATE OR REPLACE TRIGGER trg_usage_log_check
@@ -25,6 +26,7 @@ BEFORE INSERT OR UPDATE ON usage_log
 FOR EACH ROW
 DECLARE
     v_cancelled   NUMBER;
+    v_early       NUMBER;
     v_maintenance NUMBER;
 BEGIN
     SELECT COUNT(*)
@@ -41,9 +43,23 @@ BEGIN
         RAISE_APPLICATION_ERROR(-20003, 'Actual start cannot be in the future.');
     END IF;
 
+    IF :NEW.actual_end > SYSDATE THEN
+        RAISE_APPLICATION_ERROR(-20025, 'Actual end cannot be in the future.');
+    END IF;
+
     IF INSERTING
        OR :NEW.actual_start   <> :OLD.actual_start
        OR :NEW.reservation_id <> :OLD.reservation_id THEN
+
+        SELECT COUNT(*)
+          INTO v_early
+          FROM reservation
+         WHERE reservation_id = :NEW.reservation_id
+           AND planned_start  > :NEW.actual_start;
+
+        IF v_early > 0 THEN
+            RAISE_APPLICATION_ERROR(-20024, 'A session cannot start before the reserved time.');
+        END IF;
 
         SELECT COUNT(*)
           INTO v_maintenance
@@ -116,7 +132,7 @@ BEGIN
           FROM project
          WHERE project_id = :NEW.project_id
            AND (start_date > :NEW.planned_start
-                OR (finish_date IS NOT NULL AND finish_date < :NEW.planned_end));
+                OR (finish_date IS NOT NULL AND finish_date + 1 < :NEW.planned_end));
 
         IF v_bad > 0 THEN
             RAISE_APPLICATION_ERROR(-20006, 'Reservation must fall within the project dates.');
@@ -191,6 +207,7 @@ END;
 -- NO_SHOW can go back to PENDING
 -- CANCELLED is final
 -- NO_SHOW only after the planned end
+-- No cancelling after the planned end
 -- A used booking cannot be CANCELLED or NO_SHOW
 CREATE OR REPLACE TRIGGER trg_reservation_status
 BEFORE INSERT OR UPDATE OF status ON reservation
@@ -217,6 +234,10 @@ BEGIN
         RAISE_APPLICATION_ERROR(-20010, 'Only a pending reservation can be cancelled.');
     END IF;
 
+    IF :NEW.status = 'CANCELLED' AND :NEW.planned_end <= SYSDATE THEN
+        RAISE_APPLICATION_ERROR(-20026, 'A reservation cannot be cancelled after its planned end.');
+    END IF;
+
     IF :NEW.status IN ('CANCELLED', 'NO_SHOW') THEN
         SELECT COUNT(*)
           INTO v_logs
@@ -236,13 +257,13 @@ END;
 /
 
 
--- T7: Equipment goes OUT_OF_SERVICE (BR16)
+-- T7: Equipment goes OUT_OF_SERVICE or RETIRED (BR16)
 -- Future PENDING bookings are cancelled
 -- Used bookings are kept
 CREATE OR REPLACE TRIGGER trg_equipment_out_of_service
 AFTER UPDATE OF status ON equipment
 FOR EACH ROW
-WHEN (NEW.status = 'OUT_OF_SERVICE' AND OLD.status <> 'OUT_OF_SERVICE')
+WHEN (NEW.status <> 'OPERATIONAL' AND OLD.status = 'OPERATIONAL')
 BEGIN
     UPDATE reservation r
        SET status = 'CANCELLED'
@@ -260,6 +281,8 @@ END;
 -- Planned times never change
 -- Delays go into actual times
 -- Cannot be scheduled over a PENDING booking
+-- Actual start cannot be in the future
+-- COMPLETED work cannot end in the future
 CREATE OR REPLACE TRIGGER trg_maintenance_check
 BEFORE INSERT OR UPDATE ON maintenance
 FOR EACH ROW
@@ -272,6 +295,14 @@ BEGIN
             OR :NEW.planned_end <> :OLD.planned_end) THEN
         RAISE_APPLICATION_ERROR(-20013,
             'Planned maintenance times cannot change; cancel the record and schedule a new one.');
+    END IF;
+
+    IF :NEW.actual_start > SYSDATE THEN
+        RAISE_APPLICATION_ERROR(-20027, 'Maintenance cannot have started in the future.');
+    END IF;
+
+    IF :NEW.status = 'COMPLETED' AND :NEW.actual_end > SYSDATE THEN
+        RAISE_APPLICATION_ERROR(-20028, 'Completed maintenance cannot end in the future.');
     END IF;
 
     IF :NEW.status IN ('SCHEDULED', 'IN_PROGRESS')
@@ -525,6 +556,7 @@ BEGIN
        AND r.status         = 'PENDING'
        AND r.planned_start >= :NEW.actual_start
        AND r.planned_end   <= :NEW.actual_end
+       AND r.planned_end    > SYSDATE
        AND NOT EXISTS (SELECT 1
                          FROM usage_log l
                         WHERE l.reservation_id = r.reservation_id);
