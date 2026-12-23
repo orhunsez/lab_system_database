@@ -18,7 +18,7 @@ CREATE TABLE LAB(
     phone   VARCHAR2(20),
 
     CONSTRAINT pk_lab
-        PRIMARY KEY (lab_id)
+        PRIMARY KEY (lab_id),
 
     CONSTRAINT fk_lab_department
         FOREIGN KEY (department_id)
