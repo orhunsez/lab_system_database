@@ -76,6 +76,9 @@ GRANT SELECT ON reservation_view        TO researcher;
 GRANT SELECT ON certificate_expiry_view TO researcher;
 GRANT SELECT ON usage_duration_view     TO researcher;
 
+-- Equipment availability (Section 2) also depends on blocking maintenance
+GRANT SELECT ON maintenance_status_view TO researcher;
+
 -- UPDATE ... WHERE reservation_id = n also needs SELECT on the table, because
 -- Oracle checks it by default (SQL92_SECURITY = TRUE). Without this grant a
 -- researcher could not cancel a booking. Trigger T11 limits researchers to

@@ -71,7 +71,8 @@ SELECT r.researcher_id,
 
 -- Q7. Equipment that is free in an interval (here: tomorrow 10:00-12:00)
 -- Uses the same conditions as trigger T9: PENDING bookings and blocking
--- maintenance. Change the two dates in "wanted" to test another interval.
+-- maintenance. It reads only objects that researchers may query.
+-- Change the two dates in "wanted" to test another interval.
 WITH wanted AS (
     SELECT TRUNC(SYSDATE) + 1 + 10/24 AS from_time,
            TRUNC(SYSDATE) + 1 + 12/24 AS to_time
@@ -90,12 +91,12 @@ SELECT e.equipment_id, e.serial_no, t.type_name, l.lab_name
                       AND r.planned_start < w.to_time
                       AND r.planned_end   > w.from_time)
    AND NOT EXISTS (SELECT 1
-                     FROM maintenance m
+                     FROM maintenance_status_view m
                     WHERE m.equipment_id = e.equipment_id
-                      AND (   (m.status = 'SCHEDULED'
+                      AND (   (m.recorded_status = 'SCHEDULED'
                                AND m.planned_start < w.to_time
                                AND m.planned_end   > w.from_time)
-                           OR (m.status = 'IN_PROGRESS'
+                           OR (m.recorded_status = 'IN_PROGRESS'
                                AND m.actual_start < w.to_time
                                AND (m.actual_end IS NULL
                                     OR m.actual_end <= SYSDATE
