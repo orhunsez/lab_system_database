@@ -285,8 +285,9 @@ END;
 
 -- ---------------------------------------------------------------------
 -- T8: MAINTENANCE - no overlap with PENDING reservations, and planned
---     times stay fixed once work has started (BR15, BR16)
---     Delays are recorded in actual_start and actual_end instead.
+--     times never change (BR15, BR16)
+--     Delays are recorded in actual_start and actual_end instead. To move
+--     work that has not started, cancel the record and schedule a new one.
 --     The overlap check also runs when a cancelled or completed record
 --     becomes blocking again, because it then takes back its interval.
 --     The equipment row is locked first (BR22), as in T9, so maintenance
@@ -298,20 +299,17 @@ FOR EACH ROW
 DECLARE
     v_conflicts NUMBER;
 BEGIN
-    -- Planned times cannot move after work has started
+    -- Planned times never change, whatever the status is
     IF UPDATING
-       AND :OLD.status IN ('IN_PROGRESS', 'COMPLETED')
        AND (:NEW.planned_start <> :OLD.planned_start
             OR :NEW.planned_end <> :OLD.planned_end) THEN
         RAISE_APPLICATION_ERROR(-20013,
-            'Planned maintenance times cannot change once work has started.');
+            'Planned maintenance times cannot change; cancel the record and schedule a new one.');
     END IF;
 
     -- A blocking maintenance period cannot cover a pending reservation
     IF :NEW.status IN ('SCHEDULED', 'IN_PROGRESS')
        AND (INSERTING
-            OR :NEW.planned_start <> :OLD.planned_start
-            OR :NEW.planned_end   <> :OLD.planned_end
             OR :NEW.equipment_id  <> :OLD.equipment_id
             OR :OLD.status NOT IN ('SCHEDULED', 'IN_PROGRESS')) THEN
 
