@@ -41,8 +41,9 @@ SELECT r.researcher_id,
                                   AND x.training_id   = tr.training_id)
             THEN 'Y' ELSE 'N'
        END AS is_latest,
+       -- Same limit as trigger T5 (BR9): valid up to expire_date, not after it
        CASE WHEN t.validity_months IS NULL THEN 'PERMANENT'
-            WHEN ADD_MONTHS(tr.complete_date, t.validity_months) >= TRUNC(SYSDATE) THEN 'VALID'
+            WHEN ADD_MONTHS(tr.complete_date, t.validity_months) >= SYSDATE THEN 'VALID'
             ELSE 'EXPIRED'
        END AS certificate_status
   FROM training_record tr

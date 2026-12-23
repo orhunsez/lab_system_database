@@ -107,7 +107,7 @@ SELECT e.equipment_id, e.serial_no, t.type_name, l.lab_name
 SELECT researcher_id, researcher_name, training_name, version, expire_date
   FROM certificate_expiry_view
  WHERE is_latest = 'Y'
-   AND expire_date BETWEEN TRUNC(SYSDATE) AND TRUNC(SYSDATE) + 60
+   AND expire_date BETWEEN SYSDATE AND TRUNC(SYSDATE) + 60
  ORDER BY expire_date;
 
 -- Q9. Bookings that wait for a usage log or NO_SHOW (work list of lab staff, BR12)
